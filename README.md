@@ -59,6 +59,8 @@ Worker 独立实现 OAuth 桥接，打包 `@cfworker/json-schema` 校验间接�
 
 用该发布包的 `createMcpProxyHandler` 和模拟上游实测，请求端 `mcp-protocol-version`、响应端 `mcp-session-id` 和 SSE 内容均能透传，上游返回的 `mcp-protocol-version` 在下游响应中缺失。本仓回归用例要求双向保留该头。迁移预演应先验证这项契约，并保留飞书 `exchange` / `user_info`、owner 绑定和 `AuthStateDO` 的撤销检查。工具发现方案可以独立评估。
 
+2026-12-06 复核结论：保持独立实现，不迁移。套件的同步身份门、`get` / `put` / `delete` / `consumeOnce` 存储接口、代理响应侧缺 `mcp-protocol-version`、无 `tools/list` 拦截点，都承载不了本仓的上游 OAuth 桥、owner `binding_epoch` 与 `AuthStateDO` 的多键线性化；套件的目标场景是其他自建单操作者 Worker。
+
 ## 本地离线测试
 
 ```powershell
