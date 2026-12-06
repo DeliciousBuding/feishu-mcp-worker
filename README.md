@@ -62,9 +62,9 @@ Worker 独立实现 OAuth 桥接，打包 `@cfworker/json-schema` 校验间接�
 ## 本地离线测试
 
 ```powershell
-npm ci
-npm test
-npx --no-install wrangler deploy --dry-run
+pnpm install --frozen-lockfile
+pnpm test
+pnpm dlx wrangler deploy --dry-run
 ```
 
 ## 生产切换与回滚 Runbook
