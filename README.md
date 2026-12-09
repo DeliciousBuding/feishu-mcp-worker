@@ -38,7 +38,7 @@
 
 ## 环境变量与 Secrets
 
-Secrets 用 `wrangler secret put` 配置，严禁入仓：
+Secrets 用 `cf workers secrets update` 配置，严禁入仓：
 - `FEISHU_APP_ID`
 - `FEISHU_APP_SECRET`
 - `MCP_API_KEY`：仅用于 `/status` 与 `/admin/reset-binding`（`/mcp` 默认不再接受静态 key；如确需应急直连须显式配置 `ALLOW_STATIC_API_KEY_ON_MCP="true"`）
@@ -66,18 +66,35 @@ Worker 独立实现 OAuth 桥接，打包 `@cfworker/json-schema` 校验间接�
 ```powershell
 pnpm install --frozen-lockfile
 pnpm test
-pnpm dlx wrangler deploy --dry-run
+pnpm run deploy:dry
 ```
+
+## 部署与回滚命令（cf 1.0）
+
+Worker 定义在 `cloudflare.config.ts`，打包由 `vite.config.ts` 里的 Cloudflare Vite plugin 2.0 完成；`wrangler.toml` 在生产切换验证完成前保留，不再是部署入口。
+
+| 动作 | 命令 |
+|---|---|
+| 本地开发 | `pnpm run dev`（`cf dev`） |
+| 仅构建 | `pnpm run build`（`cf build`） |
+| 部署前预检 | `pnpm run deploy:dry` 与 `pnpm run triggers:dry` |
+| 生产部署 | `pnpm run deploy`（`ops-cli cloudflare cf --execute -- deploy`） |
+| 版本列表 | `ops-cli cloudflare cf -- workers versions list --worker feishu-mcp` |
+| 部署历史 | `ops-cli cloudflare cf -- workers deployments list --worker feishu-mcp` |
+| 回滚到指定版本 | `ops-cli cloudflare cf --execute -- workers deployments create --worker feishu-mcp --strategy percentage --versions '[{"version_id":"<VERSION_ID>","percentage":100}]'` |
+| 写入 secret | `printf '%s' "$VALUE" \| ops-cli cloudflare cf --execute -- workers secrets update <SECRET_NAME> --worker feishu-mcp --type secret_text` |
+
+Secrets 在 `cloudflare.config.ts` 里用 `bindings.secret()` 声明，部署不需要 `--secrets-file`，现役 secret 保持不变。
 
 ## 生产切换与回滚 Runbook
 
 从旧 KV 版首次迁入 `AuthStateDO` 时，现有 ChatGPT 连接器需要重新授权一次。后续沿用同一 DO 绑定的发布可以通过 `/status` 和一次只读调用复核现有授权。
 
 ### 切换步骤
-1. 确认 `wrangler.toml` 的自定义域名和 KV namespace 已指向你自己的 Cloudflare 资源，生产环境变量/Secrets 已就绪（强烈建议额外配置 `FEISHU_ALLOWED_OWNER_OPEN_IDS` 与精确 `ALLOWED_REDIRECT_URIS`）。
+1. 确认 `cloudflare.config.ts` 的自定义域名和 KV namespace 已指向你自己的 Cloudflare 资源，生产环境变量/Secrets 已就绪（强烈建议额外配置 `FEISHU_ALLOWED_OWNER_OPEN_IDS` 与精确 `ALLOWED_REDIRECT_URIS`）。
 2. 在目标 Cloudflare 账号下执行部署（含 `AuthStateDO` v1 SQLite 迁移）：
    ```powershell
-   wrangler deploy
+   pnpm run deploy
    ```
 3. 验证 `/healthz` 返回 `200`，再带 `MCP_API_KEY` 查询 `/status`。首次迁移且尚未绑定时会返回 `authorized: false`。
 4. 需要重新授权时，在 ChatGPT 插件设置中打开你的飞书连接器，在原账户的操作菜单选择「重新连接」，使用管理员本人飞书账号确认授权。首次绑定会锁定 owner，并清理旧 KV `feishu_user_token`。
@@ -87,7 +104,7 @@ pnpm dlx wrangler deploy --dry-run
 - **严禁直接切回旧代码并继续挂载原 `TOKENS` KV**：旧版代码在 `TOKENS` KV 中按 `token:`/`refresh:`（不绑定 owner/epoch）鉴权，直接复用旧 KV 会让切换前仍在有效期内的旧 OAuth 凭据在重新授权后重新生效。
 - 如确实需要回滚到旧版代码：
   1. 先在 Cloudflare 账号下新建一个**全新的空 KV namespace**（不要复用原 KV namespace，并将旧 KV 彻底清空或删除以清除历史 `token:`/`refresh:`/`client:`/`feishu_user_token`）；
-  2. 将旧版 `wrangler.toml` 的 `TOKENS` 指向该全新空 KV（注意若已执行过 `AuthStateDO` 的 `new_sqlite_classes` 迁移，需按 Cloudflare Durable Objects 迁移规范处理迁移标签），再执行 `wrangler deploy`；
+  2. 将旧版 `wrangler.toml` 的 `TOKENS` 指向该全新空 KV（注意若已执行过 `AuthStateDO` 的 `new_sqlite_classes` 迁移，需按 Cloudflare Durable Objects 迁移规范处理迁移标签），再执行 `wrangler deploy`（旧代码仍走保留的 Wrangler 配置）；
   3. 在 ChatGPT 连接器中重新注册并重新授权。
 - 如仅需更换绑定飞书账号或应急吊销全部令牌（无需回滚代码）：调用 `POST /admin/reset-binding`（带 `Authorization: Bearer <MCP_API_KEY>`），确认返回 `ok: true` 且 `legacyKvCleaned: true`（若返回 500 可幂等重试），再在 ChatGPT 重新授权。
 
